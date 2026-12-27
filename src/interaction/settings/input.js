@@ -6,23 +6,21 @@ import Storage from '../../core/storage/storage'
 import Arrays from '../../utils/arrays'
 import Noty from '../noty'
 import Lang from '../../core/lang'
-import Utils from '../../utils/utils'
+import Bar from '../keyboard/bar'
 
-let html,keyboard,input,opened_from,input_value = ''
+let html,keyboard,opened_from,input_value = ''
 
 /**
  * Заустить редактор
- * @param {{title:string, value:string, free:boolean, nosave:boolean}} params 
- * @param {function} call 
+ * @param {{title:string, value:string, free:boolean, nosave:boolean}} params
+ * @param {boolean} [params.confirmOnly=false] - передавать значение только при подтверждении
+ * @param {function} [params.onCancel] - вызывается при отмене ввода в режиме confirmOnly
+ * @param {function} call - получает значение при подтверждении или при закрытии без confirmOnly
  */
 function edit(params, call){
     opened_from = Controller.enabled().name
 
     html = Template.get('settings_input')
-
-    input = html.find('.settings-input__input')
-
-    if((params.keyboard || Storage.field('keyboard_type')) !== 'lampa') input.hide()
 
     $('body').addClass('keyboard-input--visible').append(html)
 
@@ -37,9 +35,7 @@ function edit(params, call){
     keyboard.listener.follow('change',(event)=>{
         input_value = event.value.trim()
 
-        input.toggleClass('filled', Boolean(event.value))
-
-        input.html(pass(Utils.inputDisplay(event.value)))
+        Bar.text(html, pass(event.value), keyboard)
     })
 
     keyboard.listener.follow('enter',(event)=>{
@@ -132,13 +128,25 @@ function edit(params, call){
         })
     })
 
-    keyboard.listener.follow('back',()=>{
-        back()
+    keyboard.listener.follow('up',()=>Bar.toggle(html, keyboard))
 
-        call(input_value)
+    keyboard.listener.follow('back',()=>{
+        if(params.confirmOnly === true){
+            back(opened_from == 'select' ? 'settings_component' : opened_from)
+
+            if(params.onCancel) params.onCancel()
+        }
+        else{
+            back()
+
+            call(input_value)
+        }
     })
 
     keyboard.create()
+
+    // Пароль и PIN голосом не вводят, а лупа здесь не к месту — это не поиск
+    Bar.create(html, keyboard, {voice: !params.password, find: false})
 
     keyboard.value(params.value)
 
@@ -152,13 +160,13 @@ function edit(params, call){
 /**
  * Назад
  */
-function back(){
+function back(fallback = 'settings_component'){
     destroy()
 
     // Ввод из открытого окна (например, модалки плагина) возвращает фокус в окно, а не в настройки
     let top = Controller.windowTop()
 
-    Controller.toggle(top && top.name == opened_from ? top.name : 'settings_component')
+    Controller.toggle(top && top.name == opened_from ? top.name : fallback)
 }
 
 /**
@@ -173,7 +181,6 @@ function destroy(){
 
     html = null
     keyboard = null
-    input = null
 }
 
 export default {

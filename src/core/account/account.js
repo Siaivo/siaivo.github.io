@@ -9,10 +9,13 @@ import Permit from './permit'
 import Profile from './profile'
 import Friends from './friends'
 import Watching from './watching'
+import Achievements from './achievements'
+import SearchHistory from './search_history'
 import Panel from './panel'
 import Device from './device'
 import Api from './api'
 import Modal from './modal'
+import PluginToken from './plugin_token'
 import Timer from '../timer'
 
 let network = new Reguest()
@@ -32,12 +35,21 @@ function init(){
     Profile.init()
     Friends.init()
     Watching.init()
+    Achievements.init()
+    SearchHistory.init()
     Panel.init()
     Device.init()
 
     Socket.listener.follow('open', checkAccountValidity)
 
     Timer.add(1000 * 60 * 10, checkAccountValidity)
+
+    // у каждого профиля свои подписки на актёров
+    Listener.follow('profile_select', ()=>{
+        Storage.set('person_subscribes_id', [])
+
+        Api.persons()
+    })
 
     Profile.check(()=>{
         loadUser()
@@ -114,12 +126,16 @@ let Account = {
     Bookmarks,
     Profile,
     Friends,
+    Achievements,
+    SearchHistory,
     Timeline,
     Permit,
     Modal,
 
     listener: Listener,
     network,
+
+    pluginToken: PluginToken.get,
 
     init,
     task,

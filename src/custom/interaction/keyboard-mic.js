@@ -1,16 +1,14 @@
 import Lang from '../../core/lang'
 import Storage from '../../core/storage/storage'
-import Platform from '../../core/platform'
-import Android from '../../core/android'
 import Controller from '../../core/controller'
-import Noty from '../../interaction/noty'
+import Bar from '../../interaction/keyboard/bar'
+import Display from '../../interaction/keyboard/display'
 import Search from '../../interaction/search/global'
 import SettingsApi from '../../interaction/settings/api'
 
-// Ядро показує мікрофон у простій клавіатурі лише при Platform.screen('tv')
-// (interaction/keyboard/keyboard.js:190), тож на сенсорних пристроях його немає.
-// Додаємо його через публічну подію пошуку 'open' — нічого з ядра не підміняємо.
-// Розмітка й класи ті самі, що в ядрі, тож вигляд рідний.
+// Ядро показує мікрофон у system/integrate клавіатурі лише на TV, а в lampa-клавіатурі
+// вже має власну кнопку .search__mic у барі. Наш хук додає мікрофон тільки для system-клавіатури
+// на non-TV пристроях (телефон, браузер, десктоп), використовуючи нативний keyboard.voice().
 
 Lang.add({
     keyboard_mic_force: {
@@ -28,18 +26,18 @@ Lang.add({
         ru: 'Голосовой поиск на всех устройствах'
     },
     keyboard_mic_force_descr: {
-        uk: 'Показувати мікрофон і там, де його типово немає (сенсорні пристрої)',
-        en: 'Show the microphone where it is hidden by default (touch devices)',
-        be: 'Паказваць мікрафон і там, дзе яго звычайна няма (сэнсарныя прылады)',
-        zh: '在默认不显示麦克风的设备上也显示（触摸设备）',
-        pt: 'Mostrar o microfone onde está oculto por padrão (dispositivos táteis)',
-        bg: 'Показване на микрофона и там, където по подразбиране го няма (сензорни устройства)',
-        he: 'הצגת המיקרופון גם היכן שהוא מוסתר כברירת מחדל (מכשירי מגע)',
-        cs: 'Zobrazit mikrofon i tam, kde ve výchozím stavu chybí (dotyková zařízení)',
-        ro: 'Afișează microfonul și acolo unde implicit lipsește (dispozitive tactile)',
-        fr: 'Afficher le micro là où il est masqué par défaut (appareils tactiles)',
-        pl: 'Pokazuj mikrofon także tam, gdzie domyślnie go nie ma (urządzenia dotykowe)',
-        ru: 'Показывать микрофон и там, где его обычно нет (сенсорные устройства)'
+        uk: 'Показувати мікрофон у системній клавіатурі там, де ядро його не показує',
+        en: 'Show the microphone in the system keyboard where the core hides it',
+        be: 'Паказваць мікрафон у сістэмнай клавіятуры там, дзе ядро яго не паказвае',
+        zh: '在系统键盘上显示内核默认隐藏的麦克风',
+        pt: 'Mostrar o microfone no teclado do sistema onde o núcleo o oculta',
+        bg: 'Показване на микрофона в системната клавиатура, където ядрото го скрива',
+        he: 'הצגת המיקרופון במקלדת המערכת היכן שהליבה מסתירה אותו',
+        cs: 'Zobrazit mikrofon v systémové klávesnici tam, kde ho jádro skrývá',
+        ro: 'Afișează microfonul în tastatura sistemului acolo unde nucleul îl ascunde',
+        fr: 'Afficher le micro dans le clavier système là où le noyau le masque',
+        pl: 'Pokazuj mikrofon w klawiaturze systemowej tam, gdzie rdzeń go ukrywa',
+        ru: 'Показывать микрофон в системной клавиатуре там, где ядро его скрывает'
     }
 })
 
@@ -58,61 +56,41 @@ SettingsApi.addParam({
     }
 })
 
-// Те саме SVG, що в ядрі: назовні воно не виставлене.
-const MIC_SVG = `<svg viewBox="0 0 24 31" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <rect x="5" width="14" height="23" rx="7" fill="currentColor"/>
-    <path d="M3.39272 18.4429C3.08504 17.6737 2.21209 17.2996 1.44291 17.6073C0.673739 17.915 0.299615 18.7879 0.607285 19.5571L3.39272 18.4429ZM23.3927 19.5571C23.7004 18.7879 23.3263 17.915 22.5571 17.6073C21.7879 17.2996 20.915 17.6737 20.6073 18.4429L23.3927 19.5571ZM0.607285 19.5571C2.85606 25.179 7.44515 27.5 12 27.5V24.5C8.55485 24.5 5.14394 22.821 3.39272 18.4429L0.607285 19.5571ZM12 27.5C16.5549 27.5 21.1439 25.179 23.3927 19.5571L20.6073 18.4429C18.8561 22.821 15.4451 24.5 12 24.5V27.5Z" fill="currentColor"/>
-    <rect x="10" y="25" width="4" height="6" rx="2" fill="currentColor"/>
-</svg>`
+let searchKeyboard = null
 
-const LANG_CODES = {uk: 'uk-UA', ru: 'ru-RU', be: 'be-BY', en: 'en-US'}
+const originalBarCreate = Bar.create
 
-// Той самий порядок, що в ядрі: на Android — нативний ввід застосунку, інакше Web Speech.
-function listen(mic, put){
-    if(Platform.is('android')){
-        Android.voiceStart()
+Bar.create = function (html, keyboard, params) {
+    originalBarCreate.apply(Bar, arguments)
 
-        window.voiceResult = put
-
-        return
+    if (html && html.find && html.find('.search-box').length) {
+        searchKeyboard = keyboard
     }
-
-    let SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-
-    if(!SpeechRecognition) return Noty.show(Lang.translate('keyboard_nomic'))
-
-    let lang = Storage.get('language', 'uk')
-    let recognition = new SpeechRecognition()
-
-    recognition.lang     = LANG_CODES[lang] || lang
-    recognition.onstart  = () => { mic.addClass('record'); Noty.show(Lang.translate('keyboard_listen')) }
-    recognition.onend    = () => mic.removeClass('record')
-    recognition.onresult = (e) => put(e.results[e.resultIndex][0].transcript)
-    recognition.onerror  = (e) => { if(e.error == 'not-allowed') Noty.show(Lang.translate('keyboard_nomic')) }
-
-    recognition.start()
 }
 
-// До 'open' клавіатура пошуку вже створена й зібрана в колекцію (search/global.js:open).
 Search.listener.follow('open', () => {
-    let keyboard = document.querySelector('.search__keypad .simple-keyboard')
-    let input    = keyboard && keyboard.querySelector('.simple-keyboard-input')
+    const keyboard = searchKeyboard
 
-    // Без простої клавіатури (у lampa є своя клавіша {MIC}) або коли ядро вже поставило мікрофон.
-    if(!Storage.field('keyboard_mic_force') || !input || keyboard.querySelector('.simple-keyboard-mic')) return
+    if (!keyboard || !Storage.field('keyboard_mic_force')) return
+    if (!keyboard.system() || !keyboard.hasVoice()) return
 
-    let mic = $('<div class="selector simple-keyboard-mic">' + MIC_SVG + '</div>')
+    const box = document.querySelector('.search__keypad .simple-keyboard')
+    const input = box && box.querySelector('.simple-keyboard-input')
 
-    // Подія input піднімає рідний обробник клавіатури (keyboard.js:103) -> 'change' -> пошук.
-    let put = (text) => {
-        input.value = text
-        input.dispatchEvent(new Event('input'))
-    }
+    if (!box || !input) return
+    if (box.querySelector('.simple-keyboard-mic')) return
+    if (document.querySelector('.search__mic')) return
 
-    mic.on('hover:enter', () => listen(mic, put))
+    const mic = $('<div class="selector simple-keyboard-mic">' + Display.icons.mic + '</div>')
 
-    keyboard.classList.add('simple-keyboard--with-mic')
-    keyboard.insertBefore(mic[0], input)
+    mic.on('hover:enter', () => keyboard.voice())
+
+    keyboard.listener.follow('voice', (event) => {
+        mic.toggleClass('record', !!(event && event.record))
+    })
+
+    box.classList.add('simple-keyboard--with-mic')
+    box.insertBefore(mic[0], input)
 
     Controller.collectionAppend(mic)
 })

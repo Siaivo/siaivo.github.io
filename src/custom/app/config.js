@@ -2,6 +2,7 @@ export default {
     feed: true,
     services: false,
     mirrors: false,
+    siaivo_achievements: 'off',
     // Захист від модерації стору нам не потрібен — примусово вмикаємо торренти
     // та вимикаємо демо/режим лише для читання.
     torrents_use: true,
@@ -20,6 +21,7 @@ export default {
         blacklist: true,
         metadata: true,
         remote_configuration: true,
-        friends: true,
+        friends: false,
+        kinopoisk: true,
     }
 }

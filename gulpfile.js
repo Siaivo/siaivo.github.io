@@ -1,6 +1,8 @@
 /** Что-бы все не пропало! **/
 process.on('uncaughtException', function (err) {
     console.log(err)
+    // Keep the process alive (watch mode), but make the final exit code report the failure.
+    process.exitCode = 1
 });
 
 
@@ -49,7 +51,7 @@ var docFolder = './build/doc/';
 
 var isDebugEnabled = false;
 
-function merge(done) {
+function merge() {
     let plugins = [nodeResolve(), commonjs(), babel({
         babelHelpers: 'bundled',
         exclude: 'node_modules/core-js/**',
@@ -66,42 +68,46 @@ function merge(done) {
         ]
     }), worker()]
 
-    rollup({
-        // Point to the entry file
-        input: srcFolder + "app.js",
+    // Resolves once app.js is written (or rejects on error), so tasks that follow wait for it.
+    return new Promise((resolve, reject) => {
+        rollup({
+            // Point to the entry file
+            input: srcFolder + "app.js",
 
-        // Apply plugins
-        plugins: plugins,
+            // Apply plugins
+            plugins: plugins,
 
-        // Use cache for better performance
-        //cache: cache,
+            // Use cache for better performance
+            //cache: cache,
 
-        // Note: these options are placed at the root level in older versions of Rollup
-        output: {
-            // Output bundle is intended for use in browsers
-            // (iife = "Immediately Invoked Function Expression")
-            format: 'iife',
-            sourcemap: isDebugEnabled ? 'inline' : false
-        },
+            // Note: these options are placed at the root level in older versions of Rollup
+            output: {
+                // Output bundle is intended for use in browsers
+                // (iife = "Immediately Invoked Function Expression")
+                format: 'iife',
+                sourcemap: isDebugEnabled ? 'inline' : false
+            },
 
-        onwarn: function (message) {
-            return;
-        }
-    })
-        .on('bundle', function (bundle) {
-            // Update cache data after every bundle is created
-            //cache = bundle;
+            onwarn: function (message) {
+                return;
+            }
         })
+            .on('error', reject)
+            .on('bundle', function (bundle) {
+                // Update cache data after every bundle is created
+                //cache = bundle;
+            })
 
-        // Name of the output file.
-        .pipe(source('app.js'))
-        .pipe(buffer())
-        //.pipe(uglify())
-        .pipe(replace(/return kIsNodeJS/g, "return false"))
-        .pipe(replace(/return kIsNodeJS/g, "return false"))
-        // Where to send the output file
-        .pipe(dest(dstFolder))
-        .on('end', done);
+            // Name of the output file.
+            .pipe(source('app.js')).on('error', reject)
+            .pipe(buffer()).on('error', reject)
+            //.pipe(uglify())
+            .pipe(replace(/return kIsNodeJS/g, "return false")).on('error', reject)
+            // Where to send the output file
+            .pipe(dest(dstFolder)).on('error', reject)
+            .on('finish', resolve)
+            .on('error', reject);
+    });
 }
 
 function bubbleFile(name) {
@@ -121,25 +127,31 @@ function bubbleFile(name) {
         ]
     })]
 
-    rollup({
-        input: plgFolder + name,
-        plugins: plug,
-        output: {
-            format: 'iife',
-            sourcemap: isDebugEnabled ? 'inline' : false,
-            sourcemapPathTransform: isDebugEnabled ? pluginSourcemapPathTransform : undefined
-        },
-        onwarn: function (message) {
-            return;
-        }
-    })
-        .pipe(source(name))
-        .pipe(buffer())
-        .pipe(fileinclude({
-            prefix: '@@',
-            basepath: '@file'
-        }))
-        .pipe(dest(dstFolder));
+    // Resolves once the bundle is written (or rejects on error), so callers can wait for it.
+    return new Promise((resolve, reject) => {
+        rollup({
+            input: plgFolder + name,
+            plugins: plug,
+            output: {
+                format: 'iife',
+                sourcemap: isDebugEnabled ? 'inline' : false,
+                sourcemapPathTransform: isDebugEnabled ? pluginSourcemapPathTransform : undefined
+            },
+            onwarn: function (message) {
+                return;
+            }
+        })
+            .on('error', reject)
+            .pipe(source(name))
+            .pipe(buffer())
+            .pipe(fileinclude({
+                prefix: '@@',
+                basepath: '@file'
+            }))
+            .pipe(dest(dstFolder))
+            .on('finish', resolve)
+            .on('error', reject);
+    });
 }
 
 function getFileHash(path) {
@@ -149,21 +161,27 @@ function getFileHash(path) {
     return hashSum.digest('hex');
 }
 
-function plugins(done) {
-    fs.readdirSync(plgFolder).filter(function (file) {
+function plugins() {
+    // Wait for every plugin's JS bundle and CSS to be written before the task completes.
+    return Promise.all(fs.readdirSync(plgFolder).filter(function (file) {
         return fs.statSync(plgFolder + '/' + file).isDirectory();
-    }).forEach(folder => {
-        bubbleFile(folder + '/' + folder + '.js')
-
-        plugin_sass(plgFolder + '/' + folder)
-    });
-
-    done();
+    }).map(folder => Promise.all([
+        bubbleFile(folder + '/' + folder + '.js'),
+        new Promise((resolve, reject) => {
+            plugin_sass(plgFolder + '/' + folder, reject)
+                .on('finish', resolve)
+                .on('error', reject);
+        })
+    ])));
 }
 
-function plugin_sass(plugin_src) {
+function plugin_sass(plugin_src, reject) {
     return src(plugin_src + '/css/*.scss')
-        .pipe(sass.sync().on('error', sass.logError)) // Преобразуем Sass в CSS посредством gulp-sass
+        .pipe(sass.sync().on('error', function (err) {
+            // logError prints the message but ends the stream normally, so report the failure explicitly
+            sass.logError.call(this, err)
+            if (reject) reject(err)
+        })) // Преобразуем Sass в CSS посредством gulp-sass
         .pipe(autoprefixer(['last 100 versions', '> 1%', 'ie 8', 'ie 7', 'ios 6', 'android 4'], { cascade: true })) // Создаем префиксы
         .pipe(uglifycss({
             "maxLineLen": 80,
@@ -333,9 +351,12 @@ function watch(done) {
 
         if (path.indexOf('.css') > -1) return;
 
-        timer = setTimeout(
-            series(merge, plugins, sass_task, lang_task, sync_web, build_web)
-            , 5000)
+        timer = setTimeout(() => {
+            series(merge, plugins, sass_task, lang_task, sync_web, build_web)(function (err) {
+                if (err) console.error('Rebuild failed:', err.message || err)
+                else console.log('Rebuild finished')
+            })
+        }, 5000)
     }
 
     watcher.on('add', function (path) {
@@ -386,13 +407,21 @@ function uglify_task() {
         ('0' + date.getHours()).slice(-2) + ':' +
         ('0' + date.getMinutes()).slice(-2);
 
-    return src([dstFolder + 'app.js'])
-        .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js')))
-        .pipe(replace('{__APP_BUILD__}', full_date))
-        .pipe(concat('app.min.js')).pipe(dest(dstFolder));
+    // Resolves when app.min.js is written; rejects if any stage of the chain errors.
+    return new Promise((resolve, reject) => {
+        let input  = src([dstFolder + 'app.js'])
+        let minify = uglify()
+        let output = input
+            .on('error', reject)
+            .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js'))).on('error', reject)
+            .pipe(replace('{__APP_BUILD__}', full_date)).on('error', reject)
+            // .pipe(minify)
+            .pipe(concat('app.min.js')).on('error', reject)
+            .pipe(dest(dstFolder)).on('error', reject)
 
-
-    return src([dstFolder + 'app.js']).pipe(concat('app.min.js')).pipe(dest(dstFolder));
+        // minify.on('error', reject)
+        output.on('finish', resolve)
+    })
 }
 
 function test(done) {
@@ -482,4 +511,5 @@ exports.default = parallel(watch, browser_sync);
 exports.debug = series(enable_debug_mode, this.default)
 exports.doc = series(sync_doc, buildDoc)
 exports.write_manifest = series(write_manifest)
+exports.build = series(merge, lang_task, sync_github, uglify_task, public_github, write_manifest, index_github);
 exports.build_github = series(merge, sass_task, lang_task, sync_github, uglify_task, public_github, write_manifest, index_github);

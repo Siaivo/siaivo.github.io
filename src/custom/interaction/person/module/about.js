@@ -6,11 +6,19 @@ import Utils from '../../../../utils/utils'
 import Modal from '../../../../interaction/modal'
 import Controller from '../../../../core/controller'
 import Noty from '../../../../interaction/noty'
+import Storage from '../../../../core/storage/storage'
+import Account from '../../../../core/account/account'
+import Manifest from '../../../../core/manifest'
+import Arrays from '../../../../utils/arrays'
 import Favorite from '../../../../core/favorite'
+
+function cubSyncActive() {
+    return !!(Account.Permit && Account.Permit.sync)
+}
 
 Map.About = {
     onCreate: function() {
-        this.html = Template.js('person_start', {
+        this.html = Template.js('person_start',{
             name: this.data.name,
             birthday: this.data.birthday ? Utils.parseTime(this.data.birthday).full : Lang.translate('player_unknown'),
             place: this.data.place_of_birth || Lang.translate('player_unknown')
@@ -18,59 +26,124 @@ Map.About = {
 
         this.prefix = Template.prefix(this.html, 'person-start')
 
-        Utils.imgLoad(this.prefix.img, this.data.profile_path ? TMDB.img(this.data.profile_path, 'w500') : this.data.img || 'img/img_broken.svg', (img) => {
+        this.subscribed = cubSyncActive()
+            ? Storage.get('person_subscribes_id','[]').find(a=>a == this.data.id)
+            : Favorite.check(this.data).persons
+
+        this.emit('subscribe', this.subscribed)
+
+        Utils.imgLoad(this.prefix.img, this.data.profile_path ? TMDB.img(this.data.profile_path, 'w500') : this.data.img || 'img/img_broken.svg', (img)=>{
             img.addClass('loaded')
         })
 
-        this.html.find('.button--info').on('hover:enter', () => {
-            if (this.data.biography) {
+        this.listenerSubscribes = (e)=>{
+            if(e.name !== 'person_subscribes_id' || !cubSyncActive()) return
+
+            this.subscribed = Storage.get('person_subscribes_id','[]').find(a=>a == this.data.id)
+
+            this.emit('subscribe', this.subscribed)
+        }
+
+        Storage.listener.follow('change', this.listenerSubscribes)
+
+        this.listenerFavorite = (e)=>{
+            if(cubSyncActive() || !e || e.target !== 'favorite') return
+            if(e.card && e.card.id != this.data.id) return
+
+            this.subscribed = Favorite.check(this.data).persons
+
+            this.emit('subscribe', this.subscribed)
+        }
+
+        Lampa.Listener.follow('state:changed', this.listenerFavorite)
+
+        this.html.find('.button--info').on('hover:enter',()=>{
+            if(this.data.biography){
                 Modal.open({
                     title: this.data.name,
                     size: 'large',
-                    html: $('<div class="about">' + this.data.biography.replace(/\n/g, '<br>') + '</div>'),
-                    onBack: () => {
+                    html: $('<div class="about">'+this.data.biography.replace(/\n/g, '<br>')+'</div>'),
+                    onBack: ()=>{
                         Modal.close()
 
                         Controller.toggle('content')
                     }
                 })
             }
-            else {
+            else{
                 Noty.show(Lang.translate('empty_title_two'))
             }
-        }).on('hover:focus hover:enter hover:hover', (e) => {
+        }).on('hover:focus hover:enter hover:hover',(e)=>{
             this.last = e.target
         })
 
-        let updateSubscribe = () => {
-            let status = Favorite.check(this.data)
-            let subscribed = status.persons
-            let path = this.html.find('.button--subscribe svg path:nth-of-type(2)')
-            if (path) path.setAttribute('fill', subscribed ? 'currentColor' : 'transparent')
-            
-            let btnText = this.html.find('.button--subscribe span')
-            if (btnText) btnText.text(Lang.translate(subscribed ? 'title_unsubscribe' : 'title_subscribe'))
-        }
+        this.html.find('.button--subscribe').on('hover:enter',()=>{
+            if(!cubSyncActive()){
+                Favorite.toggle('persons', this.data)
 
-        updateSubscribe()
+                this.subscribed = Favorite.check(this.data).persons
 
-        this.html.find('.button--subscribe').on('hover:enter', () => {
-            Favorite.toggle('persons', this.data)
-            updateSubscribe()
-        }).on('hover:focus hover:enter hover:hover', (e) => {
-            this.last = e.target
-        })
+                this.emit('subscribe', this.subscribed)
 
-        this.listenerFavorite = (e) => {
-            if (e.target == 'favorite') {
-                updateSubscribe()
+                return
             }
-        }
-        Lampa.Listener.follow('state:changed', this.listenerFavorite)
+
+            if(!Account.Permit.access) return Account.Modal.account()
+
+            let subscribes = Storage.get('person_subscribes_id','[]')
+
+            this.subscribed = subscribes.find(a=>a == this.data.id)
+
+            if(!this.subscribed && !Account.hasPremium()) return Account.Modal.premium()
+
+            let person = Arrays.clone(this.data)
+
+            // Пихают там всякие иконки и прочее, удаляем лишнее
+            delete person.biography
+
+            let profile     = Account.Permit.profile.id
+            let unsubscribe = Boolean(this.subscribed)
+
+            Lampa.Network.silent(Utils.protocol() + Manifest.cub_domain + '/api/person/' + (unsubscribe ? 'unsubscribe' : 'subscribe'), ()=>{
+                // пока шёл запрос, профиль сменили — его список придёт отдельно
+                if(Account.Permit.profile.id !== profile) return
+
+                // за время запроса список мог обновиться
+                subscribes = Storage.get('person_subscribes_id','[]')
+
+                if(unsubscribe) Arrays.remove(subscribes, this.data.id)
+                else if(subscribes.indexOf(this.data.id) == -1) subscribes.push(this.data.id)
+
+                Storage.set('person_subscribes_id', subscribes)
+
+                this.subscribed = subscribes.find(a=>a == this.data.id)
+
+                this.emit('subscribe', this.subscribed)
+
+                if(this.subscribed) Noty.show(Lang.translate('subscribe_person_success'))
+            },(err)=>{
+                if(err.responseJSON && err.responseJSON.code == 555) Account.Modal.premium()
+                else Noty.show(Lang.translate('subscribe_error'))
+            },{
+                person: JSON.stringify(person)
+            },{
+                headers: {
+                    token: Account.Permit.token,
+                    profile: profile
+                }
+            })
+        }).on('hover:focus hover:enter hover:hover',(e)=>{
+            this.last = e.target
+        })
     },
-    onDestroy: function() {
-        if (this.listenerFavorite) {
-            Lampa.Listener.remove('state:changed', this.listenerFavorite)
-        }
+
+    onDestroy: function(){
+        if(this.listenerSubscribes) Storage.listener.remove('change', this.listenerSubscribes)
+        if(this.listenerFavorite) Lampa.Listener.remove('state:changed', this.listenerFavorite)
+    },
+
+    onSubscribe: function(subscribed){
+        this.html.find('.button--subscribe svg path:nth-of-type(2)').setAttribute('fill', subscribed ? 'currentColor' : 'transparent')
+        this.html.find('.button--subscribe span').text(Lang.translate(subscribed ? 'title_unsubscribe' : 'title_subscribe'))
     }
 }

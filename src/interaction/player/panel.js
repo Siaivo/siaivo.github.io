@@ -10,6 +10,7 @@ import Video from './video'
 import TV from './iptv'
 import Footer from './footer'
 import Playlist from './playlist'
+import Achievements from '../../core/account/achievements'
 import Segments from './panel/segments'
 import Settings from './panel/settings'
 import IptvPanel from './panel/iptv'
@@ -205,7 +206,7 @@ function init(){
 
             timeline_last.position = touch.to + '%'
 
-            Html.elem('timenow').text(Utils.secondsToTime(touch.to / 100 * (Video.video().duration || 0)))
+            if(isFinite(Video.video().duration)) Html.elem('timenow').text(Utils.secondsToTime(touch.to / 100 * (Video.video().duration || 0)))
 
             Video.video().rewind = true
 
@@ -241,8 +242,15 @@ function init(){
     Video.listener.follow('timeupdate',(e)=>{
         update('time', Utils.secondsToTime(e.current | 0, true))
         update('timenow', Utils.secondsToTime(e.current || 0))
-        update('timeend', Utils.secondsToTime(e.duration || 0) + ' - ' + Lang.translate('title_left') + ' ' + Utils.secondsToTimeHuman(e.duration - e.current || 0))
-        update('position', (e.current / e.duration * 100) + '%')
+        if(isFinite(e.duration)){
+            update('timeend', Utils.secondsToTime(e.duration || 0) + ' - ' + Lang.translate('title_left') + ' ' + Utils.secondsToTimeHuman(e.duration - e.current || 0))
+            update('position', (e.current / e.duration * 100) + '%')
+        }
+        else{
+            // прямой эфир: длительность бесконечна
+            update('timeend', Lang.translate('player_live'))
+            update('position', '100%')
+        }
     })
 
     Video.listener.follow('progress',(e)=>{
@@ -281,7 +289,7 @@ function init(){
     listener.follow('mouse_rewind',(e)=>{
         let vid = Video.video()
 
-        if(vid && vid.duration){
+        if(vid && vid.duration && isFinite(vid.duration)){
             if(!Platform.screen('mobile')) e.time.removeClass('hide').text(Utils.secondsToTime(vid.duration * e.percent)).css('left',(e.percent * 100)+'%')
 
             if(e.method == 'click'){
@@ -306,6 +314,9 @@ function init(){
         Video.speed(e.speed)
 
         Storage.set('player_speed', e.speed)
+
+        // достижение «Ускоритель» — выбрана скорость, отличная от обычной
+        if(e.speed !== 'default' && parseFloat(e.speed) !== 1) Achievements.event('speed')
     })
 
     listener.follow('rprev',()=>{

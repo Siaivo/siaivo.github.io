@@ -465,6 +465,18 @@ function main(params = {}, oncomplete, onerror){
         }
     ]
 
+    // Names let the user reorder these rows on the main screen.
+    ;[
+        ['tmdb_now_watch', 'title_now_watch'],
+        ['tmdb_trend_day', 'title_trend_day'],
+        ['tmdb_trend_week', 'title_trend_week'],
+        ['tmdb_upcoming', 'title_upcoming'],
+        ['tmdb_popular_movie', 'title_popular_movie'],
+        ['tmdb_popular_tv', 'title_popular_tv'],
+        ['tmdb_top_movie', 'title_top_movie'],
+        ['tmdb_top_tv', 'title_top_tv']
+    ].forEach((row, i)=>ContentRows.named(row[0], Lang.translate(row[1]), parts_data[i]))
+
     ContentRows.call('main', params, parts_data)
 
     let start_shuffle = parts_data.length + 2
@@ -601,7 +613,7 @@ function category(params = {}, oncomplete, onerror){
     ]
 
     // Дух Рождества
-    //Arrays.insert(parts_data, 1, Api.partKeyword({id: 207317, title: '#{filter_keyword_christmas}'}, params.url, params))
+    Arrays.insert(parts_data, 1, Api.partKeyword({id: 207317, title: '#{filter_keyword_christmas}'}, params.url, params))
 
     ContentRows.call('category', params, parts_data)
 
@@ -711,7 +723,8 @@ function full(params = {}, oncomplete, onerror){
 
         status.append('movie', json)
     },()=>{
-        status.need -= 2
+        // Вместе с карточкой не будет описания, серий и коллекции
+        status.need -= 3
 
         status.error()
     }, {life: day * 7})
@@ -883,6 +896,26 @@ function discovery(){
     }
 }
 
+/**
+ * Карточка для взрослых по флагам TMDB
+ * @param {object} card
+ * @returns {boolean}
+ */
+function isAdult(card){
+    return Boolean(card && (card.adult === true || card.softcore === true))
+}
+
+/**
+ * Убрать карточки для взрослых, пока не подтвержден возраст
+ * @param {object[]} list
+ * @returns {object[]}
+ */
+function filterAdult(list){
+    if(!Arrays.isArray(list) || Storage.field('adult_content_view')) return list
+
+    return list.filter(card=>!isAdult(card))
+}
+
 function person(params = {}, oncomplete, onerror){
     const sortCredits = (credits) => {
         return Utils.addSource(credits
@@ -895,6 +928,13 @@ function person(params = {}, oncomplete, onerror){
     }
 
     const convert = (credits, person_data) => {
+        // Работы для взрослых (adult / softcore) не показываем, пока не подтвержден возраст
+        credits = {
+            ...credits,
+            cast: filterAdult(credits.cast || []),
+            crew: filterAdult(credits.crew || [])
+        }
+
         if(params.only_credits){
             let cast  = sortCredits(credits.cast)
             let result = {}
@@ -1435,5 +1475,7 @@ export default {
     keywords,
     external_imdb_id,
     getGenresNameFromIds,
-    videos
+    videos,
+    isAdult,
+    filterAdult
 }

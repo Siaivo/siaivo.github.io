@@ -22,6 +22,7 @@ import Permit from '../core/account/permit'
 import TMDB from '../core/api/sources/tmdb'
 import VPN from '../core/vpn'
 import Keys from '../core/tmdb/keys'
+import Kinopoisk from '../services/kinopoisk'
 
 let components = {
     start: Start,
@@ -55,6 +56,12 @@ function component(object){
 
             this.html.addClass('layer--wheight')
 
+            // Карточку Кинопоиска определяем по списку CUB — ждём его загрузку (при запуске карточка открывается раньше)
+            Kinopoisk.ready(()=>{
+                if(!this.destroyed) this.emit('loadFull')
+            })
+        },
+        onLoadFull: function(){
             Api.full(object, (data)=>{
                 if(!data.movie) return this.emit('error', {empty: true})
 
@@ -81,19 +88,25 @@ function component(object){
                 // Для плагинов которые используют Activity.active().card
                 object.card = data.movie
 
+                // Карточка смотрится только на Кинопоиске — события не отправляем, чтобы плагины не добавляли свои кнопки
+                this.kinopoisk = Boolean(Kinopoisk.find(data.movie))
+
                 // Проверяем можно ли показывать полную карточку детям
                 let watch = Utils.canWatchChildren(TMDB.parsePG(data.movie), Permit.profile.age)
 
-                // Ищем по ключевым словам, есть ли в фильме тематика для взрослых
-                let adult_block = key_tags && key_tags.find && key_tags.length ? key_tags.find(key=>Keys.adult.find(word=>key.name.toLowerCase().indexOf(word) >= 0)) : false
+                // События для плагинов: не для детского профиля и не для карточки Кинопоиска
+                let events = watch && !this.kinopoisk
+
+                // Контент для взрослых: флаги TMDB (adult / softcore) или ключевые слова (по целым словам)
+                let adult_block = TMDB.isAdult(data.movie) || Boolean(key_tags && key_tags.find && key_tags.find(key=>key && Keys.adultKeyword(key.name)))
 
                 if(Storage.field('adult_content_view')) adult_block = false
 
-                // Если фильм помечен как для взрослых, то добавляем это в данные фильма
-                if(adult_block) data.movie.adult = true
+                // Флаг карточки = итог проверки: после согласия на просмотр нет ни предупреждения, ни плашки
+                data.movie.adult = adult_block
 
                 // Отправляем событие, что началась загрузка полной карточки
-                if(watch) Lampa.Listener.send('full', {
+                if(events) Lampa.Listener.send('full', {
                     link: this,
                     type:'start',
                     props: this.props,
@@ -142,7 +155,13 @@ function component(object){
 
                     if(comeing.length) cameout = cameout.concat(comeing.slice(0, 1))
 
-                    cameout.forEach(episode=>episode.original_name = data.movie.original_name || data.movie.name)
+                    cameout.forEach(episode=>{
+                        episode.original_name = data.movie.original_name || data.movie.name
+
+                        // карточка — для привязки тайм-кода (Timeline.link): отметка серии тогда доходит до CUB.
+                        // Только с original_name: хеш серии считается по card.original_name и должен остаться прежним
+                        if(data.movie.original_name) episode.card = data.movie
+                    })
 
                     this.rows.push(['episodes', {
                         movie: data.movie,
@@ -174,6 +193,11 @@ function component(object){
                     title: Lang.translate('title_comments'),
                     results: data.discuss.result || []
                 }])
+
+                // Убираем карточки для взрослых из коллекции, рекомендаций и похожих, пока не подтвержден возраст
+                if(data.collection) data.collection.results = TMDB.filterAdult(data.collection.results)
+                if(data.recomend) data.recomend.results = TMDB.filterAdult(data.recomend.results)
+                if(data.simular) data.simular.results = TMDB.filterAdult(data.simular.results)
 
                 // Создаем коллекцию
                 if (!adult_block && data.collection && data.collection.results && data.collection.results.length) {
@@ -209,7 +233,8 @@ function component(object){
                 // Добавляем фоновую картинку
                 let background = data.movie.backdrop_path ? Api.img(data.movie.backdrop_path,'w1280') : data.movie.background_image ? data.movie.background_image : ''
 
-                if(window.innerWidth > 790 && background && !Storage.field('light_version')){
+                // Для взрослых фон не показываем, пока не подтвержден возраст
+                if(window.innerWidth > 790 && background && !Storage.field('light_version') && !data.movie.adult){
                     Utils.imgLoad(this.html.find('.full-start__background'), background, (img)=>img.addClass('loaded'))
                 }
                 else this.html.find('.full-start__background').remove()
@@ -221,7 +246,7 @@ function component(object){
                 Timetable.update(data.movie)
 
                 // Отправляем событие, что полная карточка загружена
-                if(watch) Lampa.Listener.send('full', {
+                if(events) Lampa.Listener.send('full', {
                     link: this,
                     type: 'complite',
                     props: this.props,
@@ -281,8 +306,8 @@ function component(object){
 
             this.emit('append', item)
 
-            // Отправляем событие, что компонент создан
-            Lampa.Listener.send('full', {
+            // Отправляем событие, что компонент создан (кроме карточки Кинопоиска)
+            if(!this.kinopoisk) Lampa.Listener.send('full', {
                 link: this,
                 type:'build',
                 props: this.props,

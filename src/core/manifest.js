@@ -1,8 +1,8 @@
 let object = {
     author: 'Yumata',
     github: 'https://github.com/yumata/lampa-source',
-    css_version: '3.4.7',
-    app_version: '3.4.7',
+    css_version: '3.5.6',
+    app_version: '3.5.6',
     cub_site: 'cub.best',
     apk_link_download: 'https://github.com/lampa-app/LAMPA/releases/download/v1.12.3/app-lite-release.apk'
 }
@@ -90,6 +90,21 @@ Object.defineProperty(object, 'cub_domain', {
 
         return object.cub_mirrors.indexOf(use) > -1 ? use : object.cub_mirrors[0]
     } 
+})
+
+/**
+ * В меню разработчика закреплено одно зеркало, на другие не переключаемся.
+ * Вместе с режимом разработчика закрепление выключается, иначе его негде было бы отменить
+ */
+Object.defineProperty(object, 'cub_mirror_fixed', { 
+    get: ()=> localStorage.getItem('developer_enabled') == 'true' && localStorage.getItem('cub_mirror_mode') == 'fixed'
+})
+
+/**
+ * Зеркала, на которые сейчас можно отправлять запросы
+ */
+Object.defineProperty(object, 'cub_mirrors_allowed', { 
+    get: ()=> object.cub_mirror_fixed ? [object.cub_domain] : object.cub_mirrors
 })
 
 /**
