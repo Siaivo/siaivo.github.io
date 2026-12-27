@@ -24,6 +24,7 @@ import {createEta, preloadDetail} from './media_loading_data'
 let SERVER = {}
 
 let timers = {}
+let viewed_listener
 
 let callback
 let callback_back
@@ -347,6 +348,7 @@ function preload(data, run){
 function list(items, params){
     let html     = $('<div class="torrent-files"></div>')
     let playlist = []
+    let views    = {}
     let scroll_to_element
     let first_item
 
@@ -375,7 +377,9 @@ function list(items, params){
 		}
 
 		if(Storage.field('torrserver_tracktimecode') && serverView && serverView.timecode > 0){
-			view.time = serverView.timecode
+			let old_time = view.time
+
+			view.time = Math.round(serverView.timecode)
 
 			if(view.duration > 0){
 				view.percent = Math.min(
@@ -384,7 +388,8 @@ function list(items, params){
 			    )
 			}
 
-			Timeline.update(view)
+			// update only if the timecode differs from the local one
+			if(old_time !== view.time) Timeline.update(view)
 		}
 
         let item
@@ -428,7 +433,9 @@ function list(items, params){
 					}
 
 					if(Storage.field('torrserver_tracktimecode') && serverView && serverView.timecode > 0){
-						view.time = serverView.timecode
+						let old_time = view.time
+
+						view.time = Math.round(serverView.timecode)
 
 						if(view.duration > 0){
 							view.percent = Math.min(
@@ -437,7 +444,7 @@ function list(items, params){
 							)
 						}
 
-						Timeline.update(view)
+						if(old_time !== view.time) Timeline.update(view)
 					}
 
                     element.title    = info.episode + ' / ' +episode.name
@@ -484,6 +491,8 @@ function list(items, params){
         if(element.img !== './img/img_broken.svg') element.thumbnail = element.img
 
         item[0].visibility = 'hidden'
+
+        views[element.id] = {view: view, duration: view.duration, server: serverView ? serverView.timecode || 0 : 0, element: element}
 
         if(view.percent > 0) scroll_to_element = item
 
@@ -555,6 +564,13 @@ function list(items, params){
                 menu.push({
                     title: Lang.translate('player_lauch') + ' - Android',
                     player: 'android'
+                })
+            }
+
+            if(Platform.desktop()){
+                menu.push({
+                    title: Lang.translate('player_lauch') + ' - ' + Lang.translate('settings_param_player_outside'),
+                    player: 'other'
                 })
             }
             
@@ -650,7 +666,49 @@ function list(items, params){
 
     Modal.update(html)
 
+    if(Storage.field('torrserver_tracktimecode')){
+        document.removeEventListener('visibilitychange', viewed_listener)
+
+        viewed_listener = ()=>{
+            if(!document.hidden) refreshViewed(views, params)
+        }
+
+        document.addEventListener('visibilitychange', viewed_listener)
+    }
+
     if(scroll_to_element) Controller.collectionFocus(scroll_to_element,Modal.scroll().render())
+}
+
+function refreshViewed(views, params){
+    if(!Storage.field('torrserver_tracktimecode') || !SERVER.hash) return
+
+    Torserver.viewed(SERVER.hash, (viewed)=>{
+        let last
+
+        ;(viewed || []).slice().sort((a, b)=>a.file_index - b.file_index).forEach((sv)=>{
+            let item = views[sv.file_index]
+            let time = sv.timecode || 0
+
+            if(!item || time === item.server) return
+
+            item.server = time
+
+            let view = item.view
+
+            if(!view.duration) view.duration = item.duration
+
+            view.time = time
+
+            if(view.duration > 0) view.percent = Math.min(100, Math.round(view.time / view.duration * 100))
+
+            Timeline.update(view)
+
+            // the last played episode is the one with the highest file index among the updated ones
+            if(!last || item.element.id > last.id) last = item.element
+        })
+
+        if(last) Lampa.Listener.send('torrent_file',{type:'onviewed',element:last,params})
+    }, ()=>{})
 }
 
 function autostart(item){
@@ -704,6 +762,8 @@ function close(){
     Torserver.clear()
 
     clearInterval(timers.files)
+
+    document.removeEventListener('visibilitychange', viewed_listener)
 
     if(callback_back){
         callback_back()

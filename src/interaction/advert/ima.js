@@ -84,10 +84,14 @@ function getGuid() {
         if (typeof AndroidJS !== 'undefined' && typeof AndroidJS.getAdvertisingId === 'function') {
             var id = (AndroidJS.getAdvertisingId() || '') + ''
 
+            console.log('Ad', 'Advertising ID:', id)
+
             if (/^[0-9a-f-]{36}$/i.test(id) && id.indexOf('00000000') !== 0) return id
         }
     }
-    catch (e) {}
+    catch (e) {
+        console.error('Ad', 'Error getting Advertising ID:', e)
+    }
 
     let guid = Storage.get('vast_device_guid', '')
 
@@ -113,7 +117,7 @@ function getUid(){
 }
 
 function getMediaType(player_data){
-    let is_torrent  = Boolean(player_data.torrent_hash && Torserver.ip() && player_data.url.indexOf(Torserver.ip()) > -1)
+    let is_torrent  = Boolean(player_data.torrent_hash && Torserver.owns(player_data.url))
     let is_youtube  = Boolean(player_data.youtube && Activity.active().component == 'full' && player_data.url.indexOf('youtube.com') > -1)
     let is_continue = Boolean(player_data.continue_play && Lampa.PlayerPlaylist.get().length > 0 && Lampa.PlayerPlaylist.get().indexOf(player_data) > -1)
 

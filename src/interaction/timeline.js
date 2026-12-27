@@ -157,7 +157,13 @@ function update(params){
     // Пишем в params, а не только в road, потому что ниже в сокет уходит именно params.
     if(!params.received) params.updated = Date.now()
 
+	// Episodes saved within a one-minute window are stamped in the order of season/episode
+	if(!params.received && params.card && typeof params.episode !== 'undefined') params.updated = Math.floor(params.updated / 60000) * 60000 + (params.season || 0) * 1000 + params.episode
+
     let road = viewed[params.hash]
+
+    // прогресс до обновления — чтобы поймать переход через 90%; в старом формате запись — просто процент
+    let before = typeof road == 'number' ? road : road ? road.percent || 0 : 0
 
     if(typeof road == 'undefined' || typeof road == 'number'){
         road = {
@@ -223,6 +229,9 @@ function update(params){
     })
 
     if(!params.received && Account.hasPremium()) Socket.send('timeline',{params})
+
+    // досмотр: тайм-код этого устройства перешёл через 90% (плеер или отметка серии). Без Premium сервер иначе о нём не узнает — Achievements.finish сам проверит
+    if(!params.received && before < 90 && params.percent >= 90 && road.card) Account.Achievements.finish(road.card, road.season, road.episode)
 }
 
 /**

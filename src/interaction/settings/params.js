@@ -104,6 +104,8 @@ function init(){
             'inner': '#{settings_param_player_inner}',
             'iina': 'IINA',
             'infuse': 'Infuse',
+            'movento': 'Movento',
+            'vidhub': 'Vidhub',
             'mpv': 'MPV',
             'nplayer': 'nPlayer',
             'senplayer': 'SenPlayer',
@@ -114,6 +116,8 @@ function init(){
             'inner': '#{settings_param_player_inner}',
             'iina': 'IINA',
             'infuse': 'Infuse',
+            'movento': 'Movento',
+            'vidhub': 'Vidhub',
             'mpv': 'MPV',
             'nplayer': 'nPlayer',
             'senplayer': 'SenPlayer',
@@ -124,6 +128,8 @@ function init(){
             'inner': '#{settings_param_player_inner}',
             'iina': 'IINA',
             'infuse': 'Infuse',
+            'movento': 'Movento',
+            'vidhub': 'Vidhub',
             'mpv': 'MPV',
             'nplayer': 'nPlayer',
             'senplayer': 'SenPlayer',
@@ -137,6 +143,7 @@ function init(){
             'vlc': 'VLC',
             'nplayer': 'nPlayer',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'vidhub': 'Vidhub',
             'svplayer': 'SVPlayer',
             'tracyplayer': 'TracyPlayer',
@@ -149,6 +156,7 @@ function init(){
             'vlc': 'VLC',
             'nplayer': 'nPlayer',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'svplayer': 'SVPlayer',
             'tracyplayer': 'TracyPlayer',
             'senplayer': 'SenPlayer',		
@@ -160,6 +168,7 @@ function init(){
             'vlc': 'VLC',
             'nplayer': 'nPlayer',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'vidhub': 'Vidhub',
             'svplayer': 'SVPlayer',
             'tracyplayer': 'TracyPlayer',
@@ -174,8 +183,10 @@ function init(){
             'tvosSelect': '#{settings_param_player_outside}',
             'vlc': 'VLC',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'senplayer': 'SenPlayer',
             'vidhub': 'Vidhub',
+            'nativeplayer': 'Native Player',
             'inner': '#{settings_param_player_inner}',
             'svplayer': 'SVPlayer'
         },'tvos')
@@ -187,8 +198,10 @@ function init(){
             'tvosSelect': '#{settings_param_player_outside}',
             'vlc': 'VLC',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'senplayer': 'SenPlayer',
             'vidhub': 'Vidhub',
+            'nativeplayer': 'Native Player',
             'inner': '#{settings_param_player_inner}',
             'svplayer': 'SVPlayer'
         },'inner')
@@ -198,8 +211,10 @@ function init(){
             'tvos': '#{settings_param_player_inner_tvos} tvOS Universal',
             'tvosSelect': '#{settings_param_player_outside}',
             'infuse': 'Infuse',
+            'movento': 'Movento',
             'senplayer': 'SenPlayer',
             'vidhub': 'Vidhub',
+            'nativeplayer': 'Native Player',
             'vlc': 'VLC',
             'inner': '#{settings_param_player_inner}',
             'svplayer': 'SVPlayer'
@@ -329,6 +344,7 @@ function bind(elems, elems_html){
                 elem: elem,
                 name: name,
                 nomic: true,
+                confirmOnly: true,
                 value: elem.data('string') ? Storage.value(name, defaults[name]) : Storage.get(name,defaults[name]) + ''
             },(new_value)=>{
                 Storage.set(name,new_value)
@@ -350,6 +366,7 @@ function bind(elems, elems_html){
         if(type == 'add'){
             Input.edit({
                 value: '',
+                confirmOnly: true
             },(new_value)=>{
                 if(new_value && Storage.add(name, new_value)){
                     displayAddItem(elem, new_value)
@@ -819,6 +836,7 @@ select('prowlarr_url_two','','');
 select('prowlarr_key_two','','');
 select('torrserver_url','','')
 select('torrserver_url_two','','')
+select('torrent_server_other','','')
 select('torrserver_login','','')
 select('torrserver_password','','')
 select('parser_website_url','','')

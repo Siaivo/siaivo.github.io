@@ -102,6 +102,10 @@ export default {
                         textarea: true,
                         align: Platform.screen('mobile') ? 'top' : 'center',
                         keyboard: 'integrate',
+                        confirmOnly: true,
+                        onCancel: ()=>{
+                            rules_html.remove()
+                        }
                     },(new_value)=>{
                         rules_html.remove()
 
@@ -128,7 +132,7 @@ export default {
                     let helper = $('<div class="discuss-rules-helper hide"></div>')
 
                     if(keypad.find('.simple-keyboard-input').length){
-                        keypad.after(helper)
+                        keypad.closest('.search__bar').after(helper)
 
                         keyboard.listener.follow('change',(event)=>{
                             let code = filter(event.value.trim())

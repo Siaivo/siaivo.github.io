@@ -5,6 +5,7 @@ import WebOSManager from './video/webos'
 import Tube from './video/tube'
 import HlsStream from './video/hls'
 import DashStream from './video/dash'
+import TsStream from './video/mpegts'
 import Platform from '../../core/platform'
 import Arrays from '../../utils/arrays'
 import Storage from '../../core/storage/storage'
@@ -18,9 +19,11 @@ import YouTube from './youtube'
 import TV from './iptv'
 import Controller from '../../core/controller'
 import Player from '../player'
+import Activity from '../activity/activity'
 import Segments from './segments'
 import Bell from '../bell'
 import {preferredSubtitle} from './track_info'
+import Achievements from '../../core/account/achievements'
 
 let listener = Subscribe()
 let html
@@ -41,9 +44,12 @@ let need_scale
 let need_scale_last
 let need_speed
 let normalization
+let subs_shown = false // субтитры показаны (subsview) — для достижения «Читатель»
 
 let hls_subs_cues         = {}
 let hls_subs_active_track = -1
+
+let ts_fallback_src = '' // ссылка, для которой уже пробовали mpegts.js
 
 let suspended   = null
 let restoring   = false
@@ -133,6 +139,8 @@ function init(){
         if(Storage.get('player_segments_' + e.type, 'auto') == 'auto'){
             video.currentTime = Math.min(video.duration, e.segment.end)
 
+            Achievements.event('skip')
+
             Bell.push({text: Lang.translate('player_segments_skiped'), icon: Template.string('icon_viewed')})
         }
     })
@@ -176,6 +184,8 @@ function bind(){
                 listener.send('error', {error: Lang.translate('player_error_one'), fatal: true})
             }
             else if(error.code == 4){
+                if(tryTsFallback()) return
+
                 listener.send('error', {error: Lang.translate('player_error_two'), fatal: true})
             }
             else if(typeof error.code !== 'undefined'){
@@ -499,9 +509,26 @@ function loaded(){
  * @param {boolean} status
  */
 function subsview(status){
+    subs_shown = Boolean(status)
+
     html.find('.player-video__subtitles').toggleClass('hide', !Boolean(status))
 }
 
+
+/**
+ * Для какого фильма / сериала запоминать громкость. У серий одна карточка — следующая сразу идёт с нужным уровнем
+ * @returns {string}
+ */
+function loudnessId(){
+    let data   = Player.playdata()
+    let active = Activity.active() || {}
+
+    if(!data || data.iptv || TV.playning()) return ''
+
+    let card = data.card && typeof data.card == 'object' ? data.card : active.movie || active.card
+
+    return card && card.id ? (card.original_name ? 'tv_' : 'movie_') + card.id : ''
+}
 
 /**
  * Создать контейнер для видео
@@ -539,7 +566,9 @@ function create(){
                 console.log('Player','normalization enabled')
 
                 normalization = new Normalization()
-                normalization.attach(video)
+                normalization.attach(video, loudnessId())
+
+                Achievements.event('normalization')
             }
             catch(e){
                 console.log('Player','normalization error:', e.stack)
@@ -624,7 +653,82 @@ function loader(status){
         }
         else load(src)
     }
+    else if(TsStream.supported() && TsStream.match(src)){
+        console.log('Player','use mpegts.js for:', src)
+
+        loadTs(src)
+    }
+    else if(TsStream.supported() && TV.playning() && TsStream.probable(src)){
+        // IPTV: ссылки на каналы часто без расширения — сперва смотрим, что отдаёт сервер
+        probeTs(src)
+    }
     else load(src)
+}
+
+/**
+ * Проверяем содержимое ссылки: MPEG-TS — mpegts.js, иначе — как обычно браузером
+ * @param {string} src
+ */
+function probeTs(src){
+    ts_fallback_src = src // при ошибке браузера повторно не проверяем
+
+    console.log('Player','checking stream type:', src)
+
+    TsStream.sniff(src, (is_ts)=>{
+        if(ts_fallback_src !== src) return // уже переключили канал или закрыли плеер
+
+        if(is_ts){
+            console.log('Player','stream is MPEG-TS, use mpegts.js')
+
+            loadTs(src)
+        }
+        else load(src)
+    })
+}
+
+/**
+ * Запуск сырого MPEG-TS потока через mpegts.js
+ * @param {string} src
+ */
+function loadTs(src){
+    HlsStream.destroyParser()
+
+    DashStream.destroy()
+
+    ts_fallback_src = src
+
+    TsStream.create(src, video, {
+        play,
+        error: (msg) => listener.send('error', {error: msg, fatal: true})
+    })
+}
+
+/**
+ * Браузер не смог открыть ссылку (MEDIA_ERR_SRC_NOT_SUPPORTED).
+ * Если это сырой MPEG-TS, переключаемся на mpegts.js.
+ * @returns {boolean} true - ошибку обрабатываем сами
+ */
+function tryTsFallback(){
+    let src = video && video.getAttribute ? video.getAttribute('src') : ''
+
+    if(!src || !/^https?:/i.test(src) || TsStream.isActive() || ts_fallback_src == src || !TsStream.supported()) return false
+
+    ts_fallback_src = src
+
+    console.log('Player','native playback failed, checking for MPEG-TS:', src)
+
+    TsStream.sniff(src, (is_ts)=>{
+        if(!video || video.getAttribute('src') !== src) return
+
+        if(is_ts){
+            console.log('Player','stream is MPEG-TS, use mpegts.js')
+
+            loadTs(src)
+        }
+        else listener.send('error', {error: Lang.translate('player_error_two'), fatal: true})
+    })
+
+    return true
 }
 
 /**
@@ -635,6 +739,8 @@ function load(src){
     HlsStream.destroyParser()
 
     DashStream.destroy()
+
+    TsStream.destroy()
 
     video.src = src
 
@@ -897,6 +1003,10 @@ function destroy(savemeta, keepPip){
     let hls_destroyed  = HlsStream.destroy()
     let dash_destroyed = DashStream.destroy()
 
+    TsStream.destroy()
+
+    ts_fallback_src = ''
+
     if(!keepPip) exitFromPIP()
 
     if(video && !keepPip && !(hls_destroyed || dash_destroyed)){
@@ -1008,6 +1118,7 @@ export default {
     size,
     speed,
     subsview,
+    subsShown: ()=> subs_shown,
     to,
     suspend,
     resume,

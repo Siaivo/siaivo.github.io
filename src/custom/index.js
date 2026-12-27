@@ -12,6 +12,7 @@ import './plugins/autoload'
 import './plugins/grey-list'
 //import './plugins/etor-notice' //Алерт про прибирання etor'a
 import './core/manifest'
+import './core/cub-mirrors'
 import './core/platform-pc'
 import './interaction/settings/siaivo'
 import './interaction/settings/store'
@@ -52,6 +53,7 @@ import './components/bookmarks'
 import './components/myperson'
 import './core/account/profile-visibility'
 import './core/account/bookmarks-cache-guard'
+import './core/account/achievements-off'
 
 import './components/feed'
 

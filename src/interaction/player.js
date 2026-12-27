@@ -197,6 +197,7 @@ function init(){
         work.flow_switched = e.url
         work.url = e.url
 
+        Panel.setSubs([])
         Video.url(Torserver.toPlayUrl(e.url), true)
 
         Timeline.resetContinue()
@@ -421,10 +422,171 @@ function runWebOSPlayer(params){
 
 
 /**
+ * VidHub /play: позиция в секундах. 0 не шлём, чтобы плеер не сбрасывал свой resume.
+ * https://vidhub.okaapps.com/3rd-party-app-integration/
+ */
+function vidhubResumeSeconds(data){
+    let tl = data && data.timeline
+
+    if(!tl) return 0
+
+    let time = Math.floor(Number(tl.time) || 0)
+
+    if(time > 1) return Math.min(time, 31536000)
+
+    let duration = Number(tl.duration) || 0
+    let percent  = Number(tl.percent) || 0
+
+    if(duration > 0 && percent > 0){
+        let ratio = percent > 1 ? percent / 100 : percent
+
+        return Math.min(31536000, Math.floor(duration * ratio))
+    }
+
+    return 0
+}
+
+function vidhubPlayUrl(data){
+    let query = 'url=' + encodeURIComponent(Torserver.toPlayUrl(data.url))
+    let position = vidhubResumeSeconds(data)
+
+    if(position > 0) query += '&position=' + position
+
+    let filename = Utils.clearHtmlTags(data.path || data.title || '').trim()
+
+    if(filename) query += '&filename=' + encodeURIComponent(filename)
+
+    let sub = data.subtitles && data.subtitles[0] && data.subtitles[0].url
+
+    if(sub) query += '&sub=' + encodeURIComponent(String(sub).replace('&preload', '&play'))
+
+    return 'open-vidhub://x-callback-url/play?' + query + '&x-source=Lampa'
+}
+
+/**
+ * SenPlayer /play: position в секундах (6.1.0+), name и sub (5.9.0+).
+ * 0 не шлём, чтобы плеер не сбрасывал свой resume.
+ * https://docs.qq.com/markdown/DQWJpWUpRRnRNRnF4
+ */
+function senplayerResumeSeconds(data){
+    let tl = data && data.timeline
+
+    if(!tl) return 0
+
+    let time = Math.floor(Number(tl.time) || 0)
+
+    if(time > 1) return time
+
+    let duration = Number(tl.duration) || 0
+    let percent  = Number(tl.percent) || 0
+
+    if(duration > 0 && percent > 0){
+        let ratio = percent > 1 ? percent / 100 : percent
+
+        return Math.floor(duration * ratio)
+    }
+
+    return 0
+}
+
+function senplayerPlayUrl(data){
+    let scheme = Platform.is('apple_tv') ? 'SenPlayer' : 'senplayer'
+    let query = 'url=' + encodeURIComponent(Torserver.toPlayUrl(data.url))
+    let position = senplayerResumeSeconds(data)
+
+    if(position > 0) query += '&position=' + position
+
+    let raw = Utils.clearHtmlTags(data.path || data.title || '').trim()
+    let name = raw.split('/').pop()
+
+    if(name) query += '&name=' + encodeURIComponent(name)
+
+    let sub = data.subtitles && data.subtitles[0] && data.subtitles[0].url
+
+    if(sub) query += '&sub=' + encodeURIComponent(String(sub).replace('&preload', '&play'))
+
+    return scheme + '://x-callback-url/play?' + query
+}
+
+/**
+ * Native Player (tvOS) /play: url, filename, position, repeatable sub (up to 8, SRT, http/https),
+ * x-success / x-error callbacks compatible with Infuse handlers (lastPlayedUrl, position, progress).
+ * Playlists, /save and DASH (.mpd) are not supported.
+ */
+function nativePlayerResumeSeconds(data){
+    let tl = data && data.timeline
+
+    if(!tl) return 0
+
+    let time = Math.floor(Number(tl.time) || 0)
+
+    if(time > 1) return time
+
+    let duration = Number(tl.duration) || 0
+    let percent  = Number(tl.percent) || 0
+
+    if(duration > 0 && percent > 0){
+        let ratio = percent > 1 ? percent / 100 : percent
+
+        return Math.floor(duration * ratio)
+    }
+
+    return 0
+}
+
+function nativePlayerPlayUrl(data){
+    let query = 'url=' + encodeURIComponent(Torserver.toPlayUrl(data.url))
+    let position = nativePlayerResumeSeconds(data)
+
+    if(position > 0) query += '&position=' + position
+
+    let raw = Utils.clearHtmlTags(data.path || data.title || '').trim()
+    let filename = raw.split('/').pop()
+
+    if(filename) query += '&filename=' + encodeURIComponent(filename)
+
+    if(Array.isArray(data.subtitles)){
+        let seen = {}
+        let count = 0
+
+        for(let i = 0; i < data.subtitles.length && count < 8; i++){
+            let sub = data.subtitles[i] && data.subtitles[i].url
+
+            if(!sub) continue
+
+            sub = String(sub).replace('&preload', '&play').trim()
+
+            if(!/^https?:\/\//i.test(sub) || seen[sub]) continue
+
+            seen[sub] = true
+            count++
+            query += '&sub=' + encodeURIComponent(sub)
+        }
+    }
+
+    let apple_tv_client = Storage.field('apple_tv_client') ?? 'lampa'
+
+    query += '&x-success=' + encodeURIComponent(apple_tv_client + '://infuseDidFinish')
+    query += '&x-error=' + encodeURIComponent(apple_tv_client + '://infuseDidFail')
+
+    return 'nativeplayer://x-callback-url/play?' + query
+}
+
+/**
  * Получить ссылку на внешний плеер
  */
 function externalPlayer(player_need, data, players, infuseCallbacks){
     let player   = Storage.field(player_need)
+
+    // /open не принимает position. /play — один ролик, секунды из Timeline.
+    if(player == 'vidhub') return vidhubPlayUrl(data)
+
+    // Шаблон ниже передаёт только url. position, name и sub собираются здесь.
+    if(player == 'senplayer') return senplayerPlayUrl(data)
+
+    // Native Player (tvOS): position, filename, up to 8 sub entries, x-success / x-error.
+    if(player == 'nativeplayer') return nativePlayerPlayUrl(data)
+
     let url      = encodeURIComponent(Torserver.toPlayUrl(data.url))
     let _url     = encodeURI(Torserver.toPlayUrl(data.url))
     let furl     = Torserver.toPlayUrl(data.url)
@@ -541,8 +703,9 @@ function start(data, need, inner){
             vlc:        'vlc://${furl}',
             nplayer:    'nplayer-${furl}',
             infuse:     'infuse://x-callback-url/play?url=${url}',
+            movento:    'movento://x-callback-url/play?url=${url}',
             senplayer:  'senplayer://x-callback-url/play?url=${url}',
-            vidhub:     'open-vidhub://x-callback-url/open?&url=${url}',
+            vidhub:     'open-vidhub://x-callback-url/play?url=${url}',
             svplayer:   'svplayer://x-callback-url/stream?url=${url}',
             tracyplayer:'tracy://open?url=${url}'
         }, null, ()=>{
@@ -559,6 +722,8 @@ function start(data, need, inner){
             iina:   'iina://weblink?url=${url}',
             nplayer:'nplayer-${_url}',
             infuse: 'infuse://x-callback-url/play?url=${url}',
+            movento: 'movento://x-callback-url/play?url=${url}',
+            vidhub: 'open-vidhub://x-callback-url/play?url=${url}',
             senplayer: 'senplayer://x-callback-url/play?url=${url}'
         }, null, launchInner)
     }
@@ -568,8 +733,10 @@ function start(data, need, inner){
         launchExternalPlayer(data, player_need, {
             vlc:        'vlc-x-callback://x-callback-url/stream?url=${url}',
             infuse:     `infuse://x-callback-url/play?x-success=${apple_tv_client}://infuseDidFinish&x-error=${apple_tv_client}://infuseDidFail&url=\${url}&playlist=\${playlist}`,
+            movento:    'movento://x-callback-url/play?url=${url}',
             senplayer:  'SenPlayer://x-callback-url/play?url=${url}',
-            vidhub:     'open-vidhub://x-callback-url/open?url=${url}',
+            vidhub:     'open-vidhub://x-callback-url/play?url=${url}',
+            nativeplayer:'nativeplayer://x-callback-url/play?url=${url}',
             svplayer:   'svplayer://x-callback-url/stream?url=${url}',
             tracyplayer:'tracy://open?url=${url}',
             tvospro:       'lampa://video?player=tvospro&src=${url}&playlist=${playlist}&segments=${segments}',
@@ -611,7 +778,7 @@ function start(data, need, inner){
             listener.send('external',data)
         })
     }
-    else if(Platform.desktop() && Storage.field(player_need) == 'other'){
+    else if(Platform.desktop() && Storage.field(player_need) == 'other' || launch_player == 'other'){
         const path = Storage.field('player_nw_path')
         const supportedTypes = Object.values(ExternalPlayer.PLAYER_TYPES)
         const detectedType = supportedTypes.find(type => path.toLowerCase().indexOf(type) !== -1)

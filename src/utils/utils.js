@@ -25,6 +25,7 @@ let card_fields = [
     'first_air_date',
     'origin_country',
     'status',
+	'runtime',
     'pg',
     'release_quality',
     'imdb_rating',
@@ -441,7 +442,7 @@ function putScriptAsync(items, complete, error, success, show_logs){
 }
 
 function putScriptOfMirrors(items, complete, error, success, show_logs){
-    let mirrors = (Lampa.Manifest && Lampa.Manifest.cub_mirrors) || []
+    let mirrors = (Lampa.Manifest && Lampa.Manifest.cub_mirrors_allowed) || []
     let l = typeof show_logs !== 'undefined' ? show_logs : true
     let p = 0
 
@@ -956,7 +957,7 @@ function qualityToText(quality){
             text = 'SD'
             break
         case '360p':
-            text = 'SD'
+            text = 'LD'
             break
         default:
             text = quality

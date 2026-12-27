@@ -62,6 +62,7 @@ import InteractionMain from './interaction/items/old/main'
 import InteractionCategory from './interaction/items/old/category'
 import InteractionLine from './interaction/items/old/line'
 import Status from './utils/status'
+import Progress from './utils/progress'
 import LangChoice from './interaction/lang'
 import Extensions from './interaction/extensions/extensions'
 import Iframe from './interaction/iframe'
@@ -121,6 +122,7 @@ import ServiceDeveloper from './services/developer'
 import ServiceRemoteFavorites from './services/remote_favorites'
 import ServiceDMCA from './services/dmca'
 import ServiceLGBT from './services/lgbt'
+import ServiceKinopoisk from './services/kinopoisk'
 import ServiceFPS from './services/fps'
 import ServiceEvents from './services/events'
 import ServiceChildren from './services/children'
@@ -180,6 +182,8 @@ Arrays.extend(window.lampa_settings,{
         dmca: false,
         // Блокировка ЛГБТ-контента
         lgbt: false,
+        // Кнопка «Смотреть на Кинопоиске» для карточек из списка CUB
+        kinopoisk: false,
         // Реакции
         reactions: false,
         // Обсуждения
@@ -482,7 +486,7 @@ function developerApp(proceed){
             if(event.keyCode == 38 || event.keyCode == 29460 || event.keyCode == 50400012) check()
         }
         else{
-            document.removeEventListener('keydown', keydown)
+            window.removeEventListener('keydown', keydown)
         }
     }
 
@@ -697,6 +701,9 @@ function startApp(){
     ServiceRemoteFavorites.init()
     LoadingProgress.status('ServiceRemoteFavorites init')
 
+    ServiceKinopoisk.init()
+    LoadingProgress.status('ServiceKinopoisk init')
+
     ServiceDMCA.init()
     LoadingProgress.status('ServiceDMCA init')
 
@@ -741,7 +748,11 @@ function startApp(){
  * Показать приложение в любом случае
  */
 function showApp(){
+    if(window.show_app) return
+
     LoadingProgress.status('Show app')
+
+    LoadingProgress.step(5)
     
     // Скрытие логотипа
     setTimeout(()=>{
@@ -755,10 +766,10 @@ function showApp(){
 
         Screensaver.enable()
 
-        $('.welcome').fadeOut(500,()=>{
+        $('.welcome').fadeOut(250, function(){
             $(this).remove()
         })
-    },1000)
+    }, 0)
 
     // Старт приложения
     startApp()
@@ -767,7 +778,7 @@ function showApp(){
 /**
  * Приоритетная загрузка
  */
-function loadTask(){
+function loadTask(developer){
     Task.queue((next)=>{
         LoadingProgress.status('Open cache database')
 
@@ -796,32 +807,19 @@ function loadTask(){
         Mirrors.task(next)
     })
 
+    // До чтения списка расширений даём пользователю удалить их в меню разработчика.
+    if(developer) Task.queue(developer)
+
     Task.queue((next)=>{
-        LoadingProgress.status('Plugins initialization')
+        LoadingProgress.status('Plugins, proxy and account initialization')
 
         LoadingProgress.step(3)
 
-        Plugins.task(next)
-    })
+        let progress = new Progress()
 
-    Task.queue((next)=>{
-        LoadingProgress.status('Proxy initialization')
+        progress.append([Plugins.task, VPN.task, Account.task])
 
-        LoadingProgress.step(4)
-
-        VPN.task(next)
-    })
-
-    Task.queue((next)=>{
-        LoadingProgress.status('Account initialization')
-
-        LoadingProgress.step(5)
-
-        Account.task(next)
-    })
-
-    Task.secondary(()=>{
-        setTimeout(showApp, 5000)
+        progress.start(next)
     })
 
     // todo: потом удалить, это костыль для исправления старых адресов джакетта 
@@ -844,7 +842,15 @@ function loadTask(){
     Task.secondary(()=>{
         LoadingProgress.status('Loading plugins')
 
-        Plugins.load(showApp)
+        LoadingProgress.step(4)
+
+        let timer = setTimeout(showApp, 5000)
+
+        Plugins.load(()=>{
+            clearTimeout(timer)
+
+            showApp()
+        })
     })
 
     Task.start()
@@ -853,12 +859,12 @@ function loadTask(){
 /**
  * Загрузка языка
  */
-function loadLang(){
+function loadLang(developer){
     let code = window.localStorage.getItem('language') || 'ru'
 
     LoadingProgress.step(1)
     
-    if(['ru','en'].indexOf(code) >= 0) loadTask()
+    if(['ru','en'].indexOf(code) >= 0) loadTask(developer)
     else{
         LoadingProgress.status('Loading language')
 
@@ -876,9 +882,9 @@ function loadLang(){
                 }
                 catch(e){}
 
-                loadTask()
+                loadTask(developer)
             },
-            error: loadTask
+            error: ()=>loadTask(developer)
         })
     }
 }
@@ -891,8 +897,7 @@ function loadApp(){
 
     // Если язык уже установлен, то запускаем приложение
     if(window.localStorage.getItem('language') || !window.lampa_settings.lang_use){
-        // Но сперва ожидаем не вызвали ли пользователь меню разработчика, затем подгружаем язык
-        developerApp(loadLang)
+        loadLang(new Promise(developerApp))
     }
     else{
         // Иначе предлагаем выбрать язык
