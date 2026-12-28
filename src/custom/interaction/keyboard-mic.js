@@ -1,14 +1,16 @@
 import Lang from '../../core/lang'
 import Storage from '../../core/storage/storage'
+import Platform from '../../core/platform'
 import Controller from '../../core/controller'
+import Noty from '../../interaction/noty'
 import Bar from '../../interaction/keyboard/bar'
 import Display from '../../interaction/keyboard/display'
 import Search from '../../interaction/search/global'
 import SettingsApi from '../../interaction/settings/api'
 
-// Ядро показує мікрофон у system/integrate клавіатурі лише на TV, а в lampa-клавіатурі
-// вже має власну кнопку .search__mic у барі. Наш хук додає мікрофон тільки для system-клавіатури
-// на non-TV пристроях (телефон, браузер, десктоп), використовуючи нативний keyboard.voice().
+// Ядро ховає мікрофон у пошуку там, де не чекає голосу: системне поле поза TV, Electron, немає Web Speech.
+// З увімкненим налаштуванням показуємо його завжди: для lampa-клавіатури кнопку малює саме ядро (Bar.create),
+// бо hasVoice() каже «так», а в системне поле ставимо її самі після відкриття пошуку.
 
 Lang.add({
     keyboard_mic_force: {
@@ -26,18 +28,18 @@ Lang.add({
         ru: 'Голосовой поиск на всех устройствах'
     },
     keyboard_mic_force_descr: {
-        uk: 'Показувати мікрофон у системній клавіатурі там, де ядро його не показує',
-        en: 'Show the microphone in the system keyboard where the core hides it',
-        be: 'Паказваць мікрафон у сістэмнай клавіятуры там, дзе ядро яго не паказвае',
-        zh: '在系统键盘上显示内核默认隐藏的麦克风',
-        pt: 'Mostrar o microfone no teclado do sistema onde o núcleo o oculta',
-        bg: 'Показване на микрофона в системната клавиатура, където ядрото го скрива',
-        he: 'הצגת המיקרופון במקלדת המערכת היכן שהליבה מסתירה אותו',
-        cs: 'Zobrazit mikrofon v systémové klávesnici tam, kde ho jádro skrývá',
-        ro: 'Afișează microfonul în tastatura sistemului acolo unde nucleul îl ascunde',
-        fr: 'Afficher le micro dans le clavier système là où le noyau le masque',
-        pl: 'Pokazuj mikrofon w klawiaturze systemowej tam, gdzie rdzeń go ukrywa',
-        ru: 'Показывать микрофон в системной клавиатуре там, где ядро его скрывает'
+        uk: 'Показувати мікрофон у пошуку й там, де його типово немає',
+        en: 'Show the microphone in search even where it is hidden by default',
+        be: 'Паказваць мікрафон у пошуку і там, дзе яго звычайна няма',
+        zh: '在默认隐藏麦克风的设备上也在搜索中显示',
+        pt: 'Mostrar o microfone na pesquisa mesmo onde está oculto por padrão',
+        bg: 'Показване на микрофона в търсенето и там, където по подразбиране го няма',
+        he: 'הצגת המיקרופון בחיפוש גם היכן שהוא מוסתר כברירת מחדל',
+        cs: 'Zobrazit mikrofon ve vyhledávání i tam, kde ve výchozím stavu chybí',
+        ro: 'Afișează microfonul în căutare și acolo unde implicit lipsește',
+        fr: 'Afficher le micro dans la recherche même là où il est masqué par défaut',
+        pl: 'Pokazuj mikrofon w wyszukiwaniu także tam, gdzie domyślnie go nie ma',
+        ru: 'Показывать микрофон в поиске и там, где его обычно нет'
     }
 })
 
@@ -58,36 +60,47 @@ SettingsApi.addParam({
 
 let searchKeyboard = null
 
-const originalBarCreate = Bar.create
+function force(keyboard){
+    const voice = keyboard.voice
+    const supported = Platform.is('android') || window.SpeechRecognition || window.webkitSpeechRecognition
 
-Bar.create = function (html, keyboard, params) {
-    originalBarCreate.apply(Bar, arguments)
+    keyboard.hasVoice = () => true
 
-    if (html && html.find && html.find('.search-box').length) {
-        searchKeyboard = keyboard
+    keyboard.voice = function(){
+        if (supported) voice.call(keyboard)
+        else Noty.show(Lang.translate('keyboard_nomic'))
     }
 }
 
+const originalBarCreate = Bar.create
+
+Bar.create = function(html, keyboard){
+    // .search__history є лише в шаблоні глобального пошуку, в уточненні та налаштуваннях його немає
+    if (html.find('.search__history').length) {
+        searchKeyboard = Storage.field('keyboard_mic_force') ? keyboard : null
+
+        if (searchKeyboard) force(keyboard)
+    }
+
+    return originalBarCreate.apply(Bar, arguments)
+}
+
+// Після 'open' клавіатура вже зібрана в колекцію, тож стартовий фокус лишається на полі вводу
 Search.listener.follow('open', () => {
     const keyboard = searchKeyboard
 
-    if (!keyboard || !Storage.field('keyboard_mic_force')) return
-    if (!keyboard.system() || !keyboard.hasVoice()) return
+    if (!keyboard || !keyboard.system()) return
 
     const box = document.querySelector('.search__keypad .simple-keyboard')
     const input = box && box.querySelector('.simple-keyboard-input')
 
-    if (!box || !input) return
-    if (box.querySelector('.simple-keyboard-mic')) return
-    if (document.querySelector('.search__mic')) return
+    // На TV ядро вже поставило свій мікрофон
+    if (!input || box.querySelector('.simple-keyboard-mic')) return
 
+    // Клас record під час запису ядро саме ставить на .simple-keyboard-mic
     const mic = $('<div class="selector simple-keyboard-mic">' + Display.icons.mic + '</div>')
 
     mic.on('hover:enter', () => keyboard.voice())
-
-    keyboard.listener.follow('voice', (event) => {
-        mic.toggleClass('record', !!(event && event.record))
-    })
 
     box.classList.add('simple-keyboard--with-mic')
     box.insertBefore(mic[0], input)
